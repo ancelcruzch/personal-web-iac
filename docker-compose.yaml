@@ -1,0 +1,74 @@
+version: "3.9"
+
+services:
+  mongodb:
+    image: mongo:7
+    container_name: mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: admin12345
+      MONGO_INITDB_DATABASE: myapp
+    volumes:
+      - mongodb_data:/data/db
+      # Descomenta si tienes scripts de inicio
+      # - ./mongo-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand({ ping: 1 }).ok\" | grep 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: backend
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      # ¡Usa el nombre del servicio 'mongodb', no localhost!
+      MONGODB_URI: mongodb://admin:admin12345@mongodb:27017/myapp?authSource=admin
+      PORT: 5000
+    ports:
+      - "5001:5000"
+    # Hot-reload (si usas nodemon en "yarn dev")
+    volumes:
+      - ./server:/app
+      - /app/node_modules
+    # Cambia a "yarn start" si no usas nodemon
+    command: ["yarn","dev"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+    environment:
+      # Dentro de Docker, apúntalo a 'backend', no a localhost
+      REACT_APP_API_URL: http://backend:5000
+      # Para CRA en contenedor (detección de cambios):
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./client:/app
+      - /app/node_modules
+    # Para CRA: sirve en 0.0.0.0
+    command: ["yarn","start", "--host", "0.0.0.0"]
+
+volumes:
+  mongodb_data:
